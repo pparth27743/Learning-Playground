@@ -1,16 +1,16 @@
 import { useState, useEffect } from "react";
-import { apiGet, apiPost, apiDelete } from "../api";
+import { apiGet, apiPost, apiDelete, apiBaseOrigin } from "../api";
 import { Network, Plus, Trash2 } from "lucide-react";
 import DiagramWrap from "../components/DiagramWrap";
 
 export default function Subscriptions() {
   const [subscriptions, setSubscriptions] = useState([]);
   const [error, setError] = useState("");
-  const [subForm, setSubForm] = useState({
-    url: "http://localhost:3000/api/webhooks/receive",
+  const [subForm, setSubForm] = useState(() => ({
+    url: `${apiBaseOrigin()}/api/webhooks/receive`,
     events: "order.created,invoice.paid",
     secret: "supersecret"
-  });
+  }));
 
   async function fetchSubscriptions() {
     const data = await apiGet("/api/subscriptions");
@@ -136,7 +136,7 @@ export default function Subscriptions() {
             To prevent users from registering URLs they don't own (which could be used for DDoS attacks), advanced systems require a handshake. When you add a subscription, the server sends a <code>challenge</code> string to the URL. The URL must respond with that exact challenge to prove ownership.
           </p>
           <div className="info-box">
-            <strong>Try it out:</strong> Try adding a subscription to <code>http://localhost:3000/api/health</code>. It will fail because that endpoint doesn't echo the challenge. Then try <code>http://localhost:3000/api/webhooks/receive</code>, which does.
+            <strong>Try it out:</strong> Try adding a subscription to <code>{`${apiBaseOrigin()}/api/health`}</code>. It will fail because that endpoint doesn't echo the challenge. Then try <code>{`${apiBaseOrigin()}/api/webhooks/receive`}</code>, which does.
           </div>
         </div>
       </div>

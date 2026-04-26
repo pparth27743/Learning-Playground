@@ -70,7 +70,7 @@ export default function Home() {
         </div>
         <div className="stat-pill">
           <span className="stat-pill-dot" style={{ background: "#10b981" }} />
-          {totalCategories} Topics
+          {totalCategories} Categories
         </div>
         <div className="stat-pill">
           <span className="stat-pill-dot" style={{ background: "#f59e0b" }} />

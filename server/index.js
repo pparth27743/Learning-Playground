@@ -1,4 +1,6 @@
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const http = require("http");
 const express = require("express");
 const cors = require("cors");
@@ -32,11 +34,38 @@ const {
   sweepExpiredObject
 } = require("./lib/retention");
 
+const port = Number.parseInt(process.env.PORT || "3000", 10);
+
+/** Browser URL in dev: Vite on 5173. In production, set `PUBLIC_BASE_URL` to the URL users use (e.g. http://ec2-host:3000). */
+function getPublicAppBase() {
+  if (process.env.PUBLIC_BASE_URL) {
+    return String(process.env.PUBLIC_BASE_URL).replace(/\/$/, "");
+  }
+  return "http://localhost:5173";
+}
+
+/** In dev, API is on 3000. When `PUBLIC_BASE_URL` is set, API and app share that origin. */
+function getPublicApiBase() {
+  if (process.env.PUBLIC_BASE_URL) {
+    return String(process.env.PUBLIC_BASE_URL).replace(/\/$/, "");
+  }
+  return "http://localhost:3000";
+}
+
+function buildAppRedirectUris(suffix) {
+  const s = new Set();
+  s.add(`http://localhost:5173${suffix}`);
+  s.add(`${getPublicAppBase()}${suffix}`);
+  return [...s];
+}
+
 const app = express();
+if (process.env.TRUST_PROXY === "1" || process.env.TRUST_PROXY === "true") {
+  app.set("trust proxy", 1);
+}
 const server = http.createServer(app);
 const websocketServer = new WebSocketServer({ server, path: "/api/ws" });
 const sseClients = new Set();
-const port = 3000;
 
 function broadcastRealtime(type, payload) {
   const message = JSON.stringify({
@@ -67,6 +96,21 @@ app.use(
       try {
         const parsed = new URL(origin);
         if (["http:", "https:"].includes(parsed.protocol) && isLoopbackHostname(parsed.hostname)) {
+          callback(null, true);
+          return;
+        }
+        if (process.env.PUBLIC_BASE_URL) {
+          const base = new URL(String(process.env.PUBLIC_BASE_URL));
+          if (base.origin === origin) {
+            callback(null, true);
+            return;
+          }
+        }
+        const list = (process.env.CORS_ALLOWED_ORIGINS || "")
+          .split(",")
+          .map((o) => o.trim())
+          .filter(Boolean);
+        if (list.includes("*") || list.includes(origin)) {
           callback(null, true);
           return;
         }
@@ -175,7 +219,11 @@ app.post("/api/config", (req, res) => {
     store.config.defaultSenderSecret = defaultSenderSecret;
   }
   if (requireSignature === false) {
-    return res.status(400).json({ ok: false, error: "cannot_disable_signature" });
+    return res.status(400).json({
+      ok: false,
+      error: "cannot_disable_signature",
+      message: "Signature validation is required in this demo so HMAC and replay protection remain active."
+    });
   }
   if (typeof requireSignature === "boolean") {
     store.config.requireSignature = requireSignature;
@@ -453,7 +501,7 @@ app.post("/api/simulate/send", async (req, res) => {
 });
 
 addSubscription(store, {
-  url: "http://localhost:3000/api/webhooks/receive",
+  url: `${getPublicApiBase()}/api/webhooks/receive`,
   events: ["order.created", "invoice.paid", "user.signed_up"],
   secret: store.config.defaultSenderSecret
 });
@@ -486,7 +534,7 @@ app.post("/api/sso/idp/login", (req, res) => {
   res.json({
     ok: true,
     assertionToken,
-    redirectUrl: `http://localhost:5173/sso?token=${assertionToken}`,
+    redirectUrl: `${getPublicAppBase()}/sso?token=${assertionToken}`,
     user: { email, ...user },
     expiresAt
   });
@@ -519,18 +567,36 @@ app.post("/api/sso/idp/logout", (req, res) => {
 
 // In-memory OAuth store
 const oauthClients = {
-  "client_demo_123": { name: "Demo App", secret: null, redirectUris: ["http://localhost:5173/oauth"] }
+  "client_demo_123": { name: "Demo App", secret: null, redirectUris: buildAppRedirectUris("/oauth") }
 };
 const authCodes    = {};
 const accessTokens = {};
 
+function splitScopes(scope = "") {
+  return String(scope).split(/\s+/).filter(Boolean);
+}
+
+function hasScope(scope, expected) {
+  return splitScopes(scope).includes(expected);
+}
+
+function pkceChallengeForVerifier(verifier) {
+  if (!verifier || typeof verifier !== "string") {
+    return null;
+  }
+  return crypto.createHash("sha256").update(verifier).digest("base64url");
+}
+
 // 1. Authorization endpoint – simulates the consent screen + issues auth code
 app.post("/api/oauth/authorize", (req, res) => {
-  const { client_id, redirect_uri, scope, state, user_approved } = req.body;
+  const { client_id, redirect_uri, scope, state, user_approved, code_challenge, code_challenge_method } = req.body;
   const client = oauthClients[client_id];
   if (!client) return res.status(400).json({ ok: false, error: "Unknown client_id" });
   if (!redirect_uri || !client.redirectUris.includes(redirect_uri)) {
     return res.status(400).json({ ok: false, error: "invalid_redirect_uri" });
+  }
+  if (!code_challenge || code_challenge_method !== "S256") {
+    return res.status(400).json({ ok: false, error: "invalid_pkce_challenge" });
   }
   if (!user_approved) {
     return res.json({ ok: false, error: "access_denied", state });
@@ -540,6 +606,8 @@ app.post("/api/oauth/authorize", (req, res) => {
     client_id,
     redirect_uri,
     scope: scope || "read:profile",
+    code_challenge,
+    code_challenge_method,
     issuedAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
     user: { name: "Demo User", email: "demo@example.com" }
@@ -549,7 +617,7 @@ app.post("/api/oauth/authorize", (req, res) => {
 
 // 2. Token endpoint – exchange auth code for access token
 app.post("/api/oauth/token", (req, res) => {
-  const { grant_type, code, client_id, client_secret, redirect_uri } = req.body;
+  const { grant_type, code, client_id, client_secret, redirect_uri, code_verifier } = req.body;
   if (grant_type !== "authorization_code") {
     return res.status(400).json({ ok: false, error: "unsupported_grant_type" });
   }
@@ -570,6 +638,9 @@ app.post("/api/oauth/token", (req, res) => {
   if (!authCode) return res.status(400).json({ ok: false, error: "invalid_grant" });
   if (authCode.client_id !== client_id || authCode.redirect_uri !== redirect_uri) {
     return res.status(400).json({ ok: false, error: "invalid_grant" });
+  }
+  if (authCode.code_challenge !== pkceChallengeForVerifier(code_verifier)) {
+    return res.status(400).json({ ok: false, error: "invalid_pkce_verifier" });
   }
   if (new Date(authCode.expiresAt) < new Date()) {
     delete authCodes[code];
@@ -605,7 +676,10 @@ app.get("/api/oauth/userinfo", (req, res) => {
     delete accessTokens[token];
     return res.status(401).json({ ok: false, error: "token_expired" });
   }
-  res.json({ ok: true, ...tokenData.user, scope: tokenData.scope });
+  const response = { ok: true, scope: tokenData.scope };
+  if (hasScope(tokenData.scope, "read:profile")) response.name = tokenData.user.name;
+  if (hasScope(tokenData.scope, "read:email")) response.email = tokenData.user.email;
+  res.json(response);
 });
 
 // 4. Revoke token
@@ -633,11 +707,45 @@ function signIdToken(payload) {
   return `${h}.${p}.${sig}`;
 }
 
+function decodeJwtPart(part) {
+  try {
+    return JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function safeEqualString(a, b) {
+  const left = Buffer.from(String(a));
+  const right = Buffer.from(String(b));
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function verifyDemoIdToken(token) {
+  const [headerB64, payloadB64, signature] = String(token || "").split(".");
+  if (!headerB64 || !payloadB64 || !signature) {
+    return { ok: false, error: "malformed_id_token" };
+  }
+  const expectedSignature = crypto
+    .createHmac("sha256", OIDC_SIGNING_SECRET)
+    .update(`${headerB64}.${payloadB64}`)
+    .digest("base64url");
+  if (!safeEqualString(signature, expectedSignature)) {
+    return { ok: false, error: "invalid_signature" };
+  }
+  const header = decodeJwtPart(headerB64);
+  const claims = decodeJwtPart(payloadB64);
+  if (!header || !claims) {
+    return { ok: false, error: "invalid_payload" };
+  }
+  return { ok: true, header, claims };
+}
+
 const OIDC_CLIENTS = {
   "oidc_client_001": {
     name:         "OIDC Demo App",
     secret:       null,
-    redirectUris: ["http://localhost:5173/oidc"],
+    redirectUris: buildAppRedirectUris("/oidc"),
   },
 };
 
@@ -658,34 +766,39 @@ const oidcAccessTokens = {};
 
 // 1. Authorization endpoint → issues auth code
 app.post("/api/oidc/authorize", (req, res) => {
-  const { client_id, redirect_uri, scope, nonce, user_approved } = req.body;
+  const { client_id, redirect_uri, scope, nonce, state, user_approved, code_challenge, code_challenge_method } = req.body;
   const client = OIDC_CLIENTS[client_id];
   if (!client) return res.status(400).json({ ok: false, error: "Unknown client_id" });
   if (!redirect_uri || !client.redirectUris.includes(redirect_uri)) {
     return res.status(400).json({ ok: false, error: "invalid_redirect_uri" });
   }
-  if (!scope || !scope.includes("openid")) {
+  if (!hasScope(scope, "openid")) {
     return res.status(400).json({ ok: false, error: "openid scope is required for OIDC" });
   }
+  if (!code_challenge || code_challenge_method !== "S256") {
+    return res.status(400).json({ ok: false, error: "invalid_pkce_challenge" });
+  }
   if (!user_approved) {
-    return res.json({ ok: false, error: "access_denied" });
+    return res.json({ ok: false, error: "access_denied", state });
   }
   const code = crypto.randomBytes(16).toString("hex");
   setObjectBounded(oidcAuthCodes, code, {
     client_id,
     redirect_uri,
     scope,
+    code_challenge,
+    code_challenge_method,
     nonce:     nonce || null,
     userId:    "user_oidc_42",
     issuedAt:  new Date().toISOString(),
     expiresAt: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
   }, MAX_AUTH_CODES);
-  res.json({ ok: true, code, redirect_uri });
+  res.json({ ok: true, code, redirect_uri, state });
 });
 
 // 2. Token endpoint → returns access_token + id_token (JWT)
 app.post("/api/oidc/token", (req, res) => {
-  const { grant_type, code, client_id, client_secret, redirect_uri } = req.body;
+  const { grant_type, code, client_id, client_secret, redirect_uri, code_verifier } = req.body;
   if (grant_type !== "authorization_code") {
     return res.status(400).json({ ok: false, error: "unsupported_grant_type" });
   }
@@ -707,6 +820,9 @@ app.post("/api/oidc/token", (req, res) => {
   if (authCode.client_id !== client_id || authCode.redirect_uri !== redirect_uri) {
     return res.status(400).json({ ok: false, error: "invalid_grant" });
   }
+  if (authCode.code_challenge !== pkceChallengeForVerifier(code_verifier)) {
+    return res.status(400).json({ ok: false, error: "invalid_pkce_verifier" });
+  }
   if (new Date(authCode.expiresAt) < new Date()) {
     delete oidcAuthCodes[code];
     return res.status(400).json({ ok: false, error: "authorization_code_expired" });
@@ -718,19 +834,23 @@ app.post("/api/oidc/token", (req, res) => {
 
   // ID token — core OIDC claims
   const idTokenPayload = {
-    iss:            "http://localhost:3000",
+    iss:            getPublicApiBase(),
     sub:            user.sub,
     aud:            client_id,
     iat:            now,
     exp:            now + 3600,
     auth_time:      now,
     nonce:          authCode.nonce,
-    email:          user.email,
-    email_verified: user.email_verified,
-    name:           user.name,
-    given_name:     user.given_name,
-    family_name:    user.family_name,
   };
+  if (hasScope(authCode.scope, "email")) {
+    idTokenPayload.email = user.email;
+    idTokenPayload.email_verified = user.email_verified;
+  }
+  if (hasScope(authCode.scope, "profile")) {
+    idTokenPayload.name = user.name;
+    idTokenPayload.given_name = user.given_name;
+    idTokenPayload.family_name = user.family_name;
+  }
   const idToken = signIdToken(idTokenPayload);
 
   const accessToken = crypto.randomBytes(32).toString("hex");
@@ -762,7 +882,26 @@ app.get("/api/oidc/userinfo", (req, res) => {
     return res.status(401).json({ ok: false, error: "token_expired" });
   }
   const user = OIDC_USERS[tokenData.userId];
-  res.json({ ok: true, ...user });
+  const response = { ok: true, sub: user.sub };
+  if (hasScope(tokenData.scope, "email")) {
+    response.email = user.email;
+    response.email_verified = user.email_verified;
+  }
+  if (hasScope(tokenData.scope, "profile")) {
+    response.name = user.name;
+    response.given_name = user.given_name;
+    response.family_name = user.family_name;
+    response.picture = user.picture;
+  }
+  res.json(response);
+});
+
+app.post("/api/oidc/verify-id-token", (req, res) => {
+  const result = verifyDemoIdToken(req.body?.id_token);
+  if (!result.ok) {
+    return res.status(400).json(result);
+  }
+  res.json(result);
 });
 
 // 4. Revoke endpoint
@@ -800,6 +939,18 @@ const samlAssertions      = {}; // assertionId → parsed assertion data
 // 1. SP generates an AuthnRequest
 app.post("/api/saml/sp/authn-request", (req, res) => {
   const { spEntityId, acsUrl, idpSsoUrl } = req.body;
+  if (!spEntityId || !acsUrl || !idpSsoUrl) {
+    return res.status(400).json({ ok: false, error: "missing_saml_request_config" });
+  }
+  try {
+    const parsedAcsUrl = new URL(acsUrl);
+    const parsedIdpUrl = new URL(idpSsoUrl);
+    if (!["http:", "https:"].includes(parsedAcsUrl.protocol) || !["http:", "https:"].includes(parsedIdpUrl.protocol)) {
+      return res.status(400).json({ ok: false, error: "invalid_saml_url" });
+    }
+  } catch {
+    return res.status(400).json({ ok: false, error: "invalid_saml_url" });
+  }
   const requestId    = `_${crypto.randomBytes(16).toString("hex")}`;
   const issueInstant = new Date().toISOString();
 
@@ -1038,6 +1189,30 @@ app.post("/api/saml/sp/acs", (req, res) => {
   });
 });
 
+// SPA (Vite `dist/`): in production, same process serves the API and static app.
+const clientDist = path.join(__dirname, "..", "client", "dist");
+const hasClientBuild = fs.existsSync(path.join(clientDist, "index.html"));
+const shouldServeSpa =
+  (process.env.NODE_ENV === "production" || process.env.SERVE_SPA === "1")
+  && hasClientBuild;
+if (shouldServeSpa) {
+  app.use(express.static(clientDist));
+  app.get(/.*/, (req, res, next) => {
+    if (req.path.startsWith("/api")) {
+      return next();
+    }
+    return res.sendFile(
+      path.join(clientDist, "index.html"),
+      (err) => (err ? next(err) : undefined)
+    );
+  });
+} else if (process.env.NODE_ENV === "production" && !hasClientBuild) {
+  // eslint-disable-next-line no-console
+  console.warn(
+    "[learning-playground] NODE_ENV=production but client/dist/index.html is missing. Run `npm run build` from the repo root."
+  );
+}
+
 websocketServer.on("connection", (socket) => {
   socket.send(
     JSON.stringify({
@@ -1059,7 +1234,7 @@ websocketServer.on("connection", (socket) => {
   });
 });
 
-setInterval(() => {
+const cleanupInterval = setInterval(() => {
   const now = Date.now();
   sweepExpiredObject(ssoSessions, (entry) => Date.parse(entry.expiresAt || 0) <= now);
   sweepExpiredObject(authCodes, (entry) => Date.parse(entry.expiresAt || 0) <= now);
@@ -1069,7 +1244,18 @@ setInterval(() => {
   sweepExpiredObject(samlPendingRequests, (entry) => Date.parse(entry.issuedAt || 0) + 10 * 60 * 1000 <= now);
   sweepExpiredObject(samlAssertions, (entry) => Date.parse(entry.notOnOrAfter || 0) <= now);
 }, 60 * 1000);
+cleanupInterval.unref?.();
 
-server.listen(port, () => {
-  console.log(`Webhook demo server running on port ${port}`);
-});
+if (require.main === module) {
+  server.listen(port, "0.0.0.0", () => {
+    // eslint-disable-next-line no-console
+    console.log(
+      `Learning Playground listening on http://0.0.0.0:${port} (NODE_ENV=${process.env.NODE_ENV || "undefined"})`
+    );
+  });
+}
+
+module.exports = {
+  app,
+  server
+};

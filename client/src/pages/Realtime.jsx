@@ -7,6 +7,7 @@ export default function Realtime() {
   const [realtimeLog, setRealtimeLog] = useState([]);
   const [wsStatus, setWsStatus] = useState("connecting");
   const [sseStatus, setSseStatus] = useState("connecting");
+  const sseEventTypes = ["stream.ready", "delivery.attempt", "webhook.received", "webhook.rejected", "webhook.duplicate", "dlq.added", "chat.message"];
 
   function pushLog(source, data) {
     setRealtimeLog((current) => {
@@ -42,14 +43,21 @@ export default function Realtime() {
       setSseStatus("connected");
       pushLog("sse", { event: "Stream opened" });
     };
-    sse.onmessage = (e) => {
+    const handleSseMessage = (e) => {
       try { pushLog("sse", JSON.parse(e.data)); } 
       catch { pushLog("sse", { raw: e.data }); }
     };
+    sse.onmessage = handleSseMessage;
+    sseEventTypes.forEach((type) => {
+      sse.addEventListener(type, handleSseMessage);
+    });
     sse.onerror = () => setSseStatus("error");
 
     return () => {
       ws.close();
+      sseEventTypes.forEach((type) => {
+        sse.removeEventListener(type, handleSseMessage);
+      });
       sse.close();
     };
   }, []);
@@ -120,21 +128,21 @@ export default function Realtime() {
               {/* ── ③ Event push 1 ── */}
               <text x="430" y="162" fill="#64748b" fontFamily="Inter,sans-serif" fontSize="10" fontWeight="600" textAnchor="middle">③ Server Pushes Event</text>
               <line x1="720" y1="170" x2="145" y2="170" stroke="#10b981" strokeWidth="2" markerEnd="url(#ar-g)" />
-              <text x="430" y="182" fill="#047857" fontFamily="'JetBrains Mono',monospace" fontSize="9" textAnchor="middle">data: {"{"}"event":"delivery.succeeded","id":"evt_1"{"}"}\n\n</text>
+              <text x="430" y="182" fill="#047857" fontFamily="'JetBrains Mono',monospace" fontSize="9" textAnchor="middle">event: delivery.attempt  ·  data: {"{"}"type":"delivery.attempt"{"}"}</text>
 
               {/* ── ④ Event push 2 ── */}
               <text x="430" y="200" fill="#64748b" fontFamily="Inter,sans-serif" fontSize="10" fontWeight="600" textAnchor="middle">④ Server Pushes Another Event</text>
               <line x1="720" y1="208" x2="145" y2="208" stroke="#10b981" strokeWidth="2" markerEnd="url(#ar-g)" />
-              <text x="430" y="220" fill="#047857" fontFamily="'JetBrains Mono',monospace" fontSize="9" textAnchor="middle">data: {"{"}"event":"order.created","id":"evt_2","amount":149{"}"}\n\n</text>
+              <text x="430" y="220" fill="#047857" fontFamily="'JetBrains Mono',monospace" fontSize="9" textAnchor="middle">event: webhook.received  ·  data: {"{"}"type":"webhook.received"{"}"}</text>
 
               {/* ── ⑤ Heartbeat ── */}
-              <text x="430" y="237" fill="#64748b" fontFamily="Inter,sans-serif" fontSize="10" fontWeight="600" textAnchor="middle">⑤ Heartbeat (every 15 s — keeps connection alive)</text>
+              <text x="430" y="237" fill="#64748b" fontFamily="Inter,sans-serif" fontSize="10" fontWeight="600" textAnchor="middle">⑤ Heartbeat (every 20 s — keeps connection alive)</text>
               <line x1="720" y1="245" x2="145" y2="245" stroke="#94a3b8" strokeWidth="1.5" strokeDasharray="5,3" markerEnd="url(#ar-gray)" />
               <text x="430" y="257" fill="#64748b" fontFamily="'JetBrains Mono',monospace" fontSize="9" textAnchor="middle">: keep-alive\n\n</text>
 
               {/* ── ⑥ Client callback ── */}
               <rect x="45" y="268" width="190" height="22" rx="5" fill="#ecfdf5" stroke="#10b981" strokeWidth="1" />
-              <text x="140" y="279" fill="#047857" fontFamily="'JetBrains Mono',monospace" fontSize="9" textAnchor="middle" dominantBaseline="middle">sse.onmessage(e) → parse(e.data)</text>
+              <text x="140" y="279" fill="#047857" fontFamily="'JetBrains Mono',monospace" fontSize="9" textAnchor="middle" dominantBaseline="middle">addEventListener(type) → parse(e.data)</text>
             </svg>
           </DiagramWrap>
 

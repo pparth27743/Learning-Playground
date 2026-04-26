@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "dev": "pid=$(lsof -tiTCP:3000 -sTCP:LISTEN); if [ -n \"$pid\" ]; then kill -9 $pid; fi; node --watch index.js",
-    "start": "pid=$(lsof -tiTCP:3000 -sTCP:LISTEN); if [ -n \"$pid\" ]; then kill -9 $pid; fi; node index.js",
+    "start": "node index.js",
     "test": "node --test"
   },
   "dependencies": {

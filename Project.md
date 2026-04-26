@@ -14,7 +14,7 @@ An interactive, browser-based learning platform for backend and real-time commun
 
 **Goals**
 - Deliver hands-on, topic-driven tutorials covering webhooks, real-time protocols, and auth patterns.
-- Make each concept immediately interactive — no setup, no external tools required.
+- Make each concept immediately interactive after local `npm install` + `npm run dev`; no database or external services required.
 - Maintain a low-friction local development experience.
 
 **Non-Goals**
@@ -110,10 +110,10 @@ Each module has one clear reason to exist. Pages own their UI. `server/lib/` own
 
 ## Testing Strategy
 
-- **Unit:** Core logic in `server/lib/` (signature validation, subscription fan-out, retry logic) are the primary unit test targets.
-- **Integration:** API endpoints verified with `curl` after every route change.
+- **Unit:** Core helpers in `server/lib/` are covered by Node's built-in test runner, including retention, validation, and webhook HMAC contracts.
+- **Integration:** API endpoints are verified with `curl` or browser demos after every route change.
 - **E2E:** Browser interactions verified manually during development. No automated E2E suite in scope at this stage.
-- **Build gate:** `npm run build -w client` must pass with zero errors before any change is complete.
+- **Build gate:** `npm run build` or `npm run build -w client` must pass with zero errors before any change is complete.
 
 ---
 
@@ -190,7 +190,7 @@ Working specifications for the codebase. Keep these current as the project evolv
 ```js
 {
   id, title, shortDesc, longDesc,
-  path,        // e.g. "/webhooks-outbound"
+  path,        // e.g. "/outbound"
   icon,        // Lucide icon name string, e.g. "Send"
   categoryId,  // must match a category id
   difficulty,  // "Beginner" | "Intermediate" | "Advanced"
@@ -321,14 +321,17 @@ Every page must have at least one SVG diagram. All diagrams use `<DiagramWrap>`.
 - CORS enabled for `http://localhost:5173`
 - Webhook signature validation uses HMAC-SHA256 with `crypto.timingSafeEqual`
 - Retry logic, idempotency, and subscription fan-out are all demonstrated features
-- OIDC ID tokens are signed JWTs (HMAC-SHA256 / `base64url` helper inline in `index.js`) — demo key only
-- SAML assertions are generated as template-literal XML, Base64-encoded, validated by the SP ACS route via assertion-ID lookup and `NotOnOrAfter` enforcement; assertions are consumed on first use to prevent replay
+- OAuth and OIDC public-client demos use PKCE S256 and `state`; OAuth/OIDC UserInfo responses are scope-aware.
+- OIDC ID tokens are signed JWTs (HMAC-SHA256 / `base64url` helper inline in `index.js`) and verified through `/api/oidc/verify-id-token` — demo key only
+- SAML assertions are generated as template-literal XML, Base64-encoded, and verified with a demo HMAC signature plus server-side assertion lookup; assertions are consumed on first use to prevent replay
 
 ---
 
 ## Development
 
 ```bash
+# Requires Node.js LTS and npm.
+
 # Install all deps (root workspace)
 npm install
 
@@ -338,10 +341,13 @@ npm run dev
 # Build frontend only
 npm run build -w client
 
-# Verify a backend endpoint
-curl -X POST http://localhost:3000/api/webhooks/receive \
+# Run backend tests
+npm run test -w server
+
+# Verify a signed webhook path through the simulator
+curl -X POST http://localhost:3000/api/simulate/send \
   -H "Content-Type: application/json" \
-  -d '{"event":"test"}'
+  -d '{"eventType":"order.created","targetUrl":"http://localhost:3000/api/webhooks/receive","payload":{"orderId":"ord_test"}}'
 ```
 
 Ports in use: `3000` (backend), `5173` (frontend). Kill conflicts:

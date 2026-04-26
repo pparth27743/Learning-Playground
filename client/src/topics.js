@@ -6,7 +6,8 @@
  *   2. Add a topic entry to TOPICS with the correct categoryId.
  *   3. Create the page component in client/src/pages/.
  *   4. Add the <Route> in App.jsx.
- *   That's it — the sidebar, home page, and search update automatically.
+ *   5. Add any new icon name to ICON_MAP in Layout.jsx and Home.jsx.
+ *   The sidebar, home page, and search update from this registry.
  */
 
 export const CATEGORIES = [
@@ -125,7 +126,7 @@ export const TOPICS = [
     title: "OAuth 2.0",
     shortDesc: "Delegate access with the Authorization Code flow.",
     longDesc:
-      "Simulate the complete OAuth 2.0 Authorization Code flow end-to-end: consent screen, auth code issuance, server-side token exchange, protected resource access, and token revocation.",
+      "Simulate the complete OAuth 2.0 Authorization Code flow end-to-end: consent screen, PKCE-bound auth code issuance, token exchange, protected resource access, and token revocation.",
     path: "/oauth",
     icon: "Key",
     categoryId: "auth",
@@ -144,7 +145,7 @@ export const TOPICS = [
     categoryId: "auth",
     difficulty: "Advanced",
     duration: "20 min",
-    tags: ["ID Token", "JWT", "Claims", "UserInfo", "Nonce"],
+    tags: ["ID Token", "JWT", "PKCE", "State", "Nonce"],
   },
   {
     id: "saml",
@@ -157,7 +158,7 @@ export const TOPICS = [
     categoryId: "auth",
     difficulty: "Advanced",
     duration: "25 min",
-    tags: ["AuthnRequest", "Assertion", "ACS", "XML", "IdP-initiated"],
+    tags: ["AuthnRequest", "Assertion", "ACS", "XML", "SP-initiated"],
   },
 ];
 

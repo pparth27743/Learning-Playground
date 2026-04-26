@@ -1,10 +1,24 @@
 import { useState } from "react";
-import { apiPost } from "../api";
+import { apiPost, publicAppOrigin, apiBaseOrigin } from "../api";
 import { Fingerprint, CheckCircle, XCircle, RefreshCw, Key, User, Lock, ShieldAlert } from "lucide-react";
 import DiagramWrap from "../components/DiagramWrap";
 
 const CLIENT_ID = "oidc_client_001";
-const OIDC_ISSUER = "http://localhost:3000";
+
+function base64UrlEncode(bytes) {
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+async function createPkcePair() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  const verifier = base64UrlEncode(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return { verifier, challenge: base64UrlEncode(new Uint8Array(digest)) };
+}
 
 // Decode a base64url string to a JSON object
 function decodeJwtPart(part) {
@@ -47,9 +61,12 @@ export default function OIDC() {
   const [step, setStep]             = useState("idle"); // idle | authorized | tokenIssued | userinfo
   const [scope, setScope]           = useState("openid email profile");
   const [nonce, setNonce]           = useState(() => crypto.randomUUID().slice(0, 16));
+  const [authState, setAuthState]   = useState(null);
+  const [codeVerifier, setCodeVerifier] = useState(null);
   const [authCode, setAuthCode]     = useState(null);
   const [accessToken, setAccessToken] = useState(null);
   const [idToken, setIdToken]       = useState(null);
+  const [idTokenVerification, setIdTokenVerification] = useState(null);
   const [userInfo, setUserInfo]     = useState(null);
   const [error, setError]           = useState("");
   const [loading, setLoading]       = useState(false);
@@ -60,16 +77,26 @@ export default function OIDC() {
   async function handleAuthorize() {
     setLoading(true);
     setError("");
+    const state = crypto.randomUUID().slice(0, 12);
+    const pkce = await createPkcePair();
+    setAuthState(state);
+    setCodeVerifier(pkce.verifier);
     try {
       const res = await apiPost("/api/oidc/authorize", {
         client_id: CLIENT_ID,
-        redirect_uri: "http://localhost:5173/oidc",
+        redirect_uri: `${publicAppOrigin()}/oidc`,
         scope,
         nonce,
+        state,
+        code_challenge: pkce.challenge,
+        code_challenge_method: "S256",
         user_approved: true,
       });
       if (!res.ok) {
         setError(res.error || "Authorization failed");
+        setStep("idle");
+      } else if (res.state !== state) {
+        setError("State mismatch. Possible CSRF detected.");
         setStep("idle");
       } else {
         setAuthCode(res.code);
@@ -90,7 +117,8 @@ export default function OIDC() {
         grant_type: "authorization_code",
         code: authCode,
         client_id: CLIENT_ID,
-        redirect_uri: "http://localhost:5173/oidc",
+        redirect_uri: `${publicAppOrigin()}/oidc`,
+        code_verifier: codeVerifier,
       });
       if (!res.ok) {
         setError(res.error || "Token exchange failed");
@@ -98,16 +126,27 @@ export default function OIDC() {
         const parsedToken = parseIdToken(res.id_token);
         const claimsError = validateIdTokenClaims(parsedToken?.payload, {
           expectedNonce: nonce,
-          expectedIssuer: OIDC_ISSUER,
+          expectedIssuer: apiBaseOrigin(),
           expectedAudience: CLIENT_ID,
         });
         if (claimsError) {
           setError(claimsError);
           setStep("idle");
+          setLoading(false);
+          return;
+        }
+        const verification = await apiPost("/api/oidc/verify-id-token", {
+          id_token: res.id_token,
+        });
+        if (!verification.ok) {
+          setError(verification.error || "ID token signature verification failed");
+          setStep("idle");
+          setLoading(false);
           return;
         }
         setAccessToken(res.access_token);
         setIdToken(res.id_token);
+        setIdTokenVerification(verification);
         setStep("tokenIssued");
       }
     } catch {
@@ -139,9 +178,12 @@ export default function OIDC() {
 
   function reset() {
     setStep("idle");
+    setAuthState(null);
+    setCodeVerifier(null);
     setAuthCode(null);
     setAccessToken(null);
     setIdToken(null);
+    setIdTokenVerification(null);
     setUserInfo(null);
     setError("");
     setNonce(crypto.randomUUID().slice(0, 16));
@@ -206,7 +248,7 @@ export default function OIDC() {
               {/* ── Step 1: Authorization Request ── */}
               <text x="270" y="62" fill="#7c3aed" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">① Authorization Request (scope: openid email profile + nonce)</text>
               <line x1="110" y1="69" x2="425" y2="69" stroke="#8b5cf6" strokeWidth="1.5" markerEnd="url(#oc-p)" />
-              <text x="270" y="81" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">GET /oidc/authorize?client_id=…&amp;scope=openid email profile&amp;nonce=a1b2c3&amp;state=…</text>
+              <text x="270" y="81" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">POST /api/oidc/authorize  ·  scope=openid email profile  ·  nonce + state + PKCE</text>
 
               {/* ── Step 2: Login / Consent ── */}
               <text x="270" y="97" fill="#7c3aed" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">② User Authenticates &amp; Consents</text>
@@ -221,7 +263,7 @@ export default function OIDC() {
               {/* ── Step 4: Auth Code ── */}
               <text x="270" y="164" fill="#7c3aed" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">④ Auth Code Issued via Redirect</text>
               <line x1="430" y1="171" x2="115" y2="171" stroke="#8b5cf6" strokeWidth="1.5" strokeDasharray="5,3" markerEnd="url(#oc-p)" />
-              <text x="270" y="183" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">302  ·  Location: /callback?code=xK9p&amp;state=…  (short-lived, 60 s)</text>
+              <text x="270" y="183" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">200 JSON  ·  {"{ code:'xK9p', state:'abc' }"}  (short-lived, 2 min)</text>
 
               {/* Phase divider */}
               <line x1="14" y1="196" x2="846" y2="196" stroke="#ddd6fe" strokeWidth="1" strokeDasharray="6,4" />
@@ -229,7 +271,7 @@ export default function OIDC() {
               {/* ── Step 5: Token Exchange ── */}
               <text x="270" y="206" fill="#4338ca" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">⑤ Server-Side Token Exchange</text>
               <line x1="110" y1="213" x2="425" y2="213" stroke="#4f46e5" strokeWidth="1.5" markerEnd="url(#oc-i)" />
-              <text x="270" y="225" fill="#3730a3" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">POST /oidc/token  ·  code=xK9p  ·  redirect_uri=…  (public client demo)</text>
+              <text x="270" y="225" fill="#3730a3" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">POST /api/oidc/token  ·  code=xK9p  ·  code_verifier=…</text>
 
               {/* ── Step 6: access_token + id_token ── */}
               <text x="270" y="240" fill="#4338ca" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">⑥ Access Token + ID Token Issued</text>
@@ -275,6 +317,10 @@ export default function OIDC() {
             <li><code>nonce</code> — echoed back from the request; prevents replay attacks.</li>
             <li><code>email</code>, <code>name</code> — present when the corresponding scopes are requested.</li>
           </ul>
+          <p>
+            This demo also sends the ID token to <code>/api/oidc/verify-id-token</code> so the server can verify the
+            HMAC signature before the client trusts the decoded claims.
+          </p>
 
           <h3>UserInfo Endpoint</h3>
           <p>
@@ -349,6 +395,7 @@ export default function OIDC() {
                     <strong className="text-green">Authorization code issued</strong>
                   </div>
                   <div style={{ fontFamily: "monospace", wordBreak: "break-all", color: "var(--text-muted)", fontSize: "0.78rem" }}>{authCode}</div>
+                  <div style={{ marginTop: "4px", color: "var(--text-muted)", fontSize: "0.78rem" }}>state: <code>{authState}</code></div>
                 </div>
               )}
             </section>
@@ -392,6 +439,11 @@ export default function OIDC() {
                       {JSON.stringify(decoded.payload, null, 2)}
                     </pre>
                   </div>
+                  {idTokenVerification?.ok && (
+                    <div style={{ background: "var(--green-bg)", borderRadius: "8px", padding: "0.75rem", fontSize: "0.85rem" }}>
+                      <strong className="text-green">Signature verified by /api/oidc/verify-id-token</strong>
+                    </div>
+                  )}
                 </div>
               )}
             </section>

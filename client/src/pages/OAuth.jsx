@@ -1,22 +1,38 @@
 import { useState } from "react";
-import { apiPost } from "../api";
+import { apiPost, publicAppOrigin } from "../api";
 import { Key, Lock, Unlock, User, RefreshCw, CheckCircle, XCircle, ShieldAlert } from "lucide-react";
 import DiagramWrap from "../components/DiagramWrap";
 
 const CLIENT_ID = "client_demo_123";
+
+function base64UrlEncode(bytes) {
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+async function createPkcePair() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  const verifier = base64UrlEncode(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return { verifier, challenge: base64UrlEncode(new Uint8Array(digest)) };
+}
 
 export default function OAuth() {
   const [step, setStep] = useState("idle"); // idle | authorized | tokenIssued | userinfo
   const [scope, setScope] = useState("read:profile read:email");
   const [authCode, setAuthCode] = useState(null);
   const [authState, setAuthState] = useState(null);
+  const [codeVerifier, setCodeVerifier] = useState(null);
   const [accessToken, setAccessToken] = useState(null);
   const [userInfo, setUserInfo] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   function generateState() {
-    return Math.random().toString(36).substring(2, 10);
+    return crypto.randomUUID().slice(0, 12);
   }
 
   // Step 1: User approves access → get auth code
@@ -24,13 +40,17 @@ export default function OAuth() {
     setLoading(true);
     setError("");
     const state = generateState();
+    const pkce = await createPkcePair();
     setAuthState(state);
+    setCodeVerifier(pkce.verifier);
     try {
       const res = await apiPost("/api/oauth/authorize", {
         client_id: CLIENT_ID,
-        redirect_uri: "http://localhost:5173/oauth",
+        redirect_uri: `${publicAppOrigin()}/oauth`,
         scope,
         state,
+        code_challenge: pkce.challenge,
+        code_challenge_method: "S256",
         user_approved: approved
       });
       if (!res.ok) {
@@ -58,7 +78,8 @@ export default function OAuth() {
         grant_type: "authorization_code",
         code: authCode,
         client_id: CLIENT_ID,
-        redirect_uri: "http://localhost:5173/oauth"
+        redirect_uri: `${publicAppOrigin()}/oauth`,
+        code_verifier: codeVerifier
       });
       if (!res.ok) {
         setError(res.error || "Token exchange failed");
@@ -105,6 +126,7 @@ export default function OAuth() {
     setStep("idle");
     setAuthCode(null);
     setAuthState(null);
+    setCodeVerifier(null);
     setAccessToken(null);
     setUserInfo(null);
     setError("");
@@ -167,7 +189,7 @@ export default function OAuth() {
               {/* ── Step 1: Authorization Request ── */}
               <text x="272" y="61" fill="#7c3aed" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">① Authorization Request</text>
               <line x1="115" y1="68" x2="425" y2="68" stroke="#8b5cf6" strokeWidth="1.5" markerEnd="url(#oa-p)" />
-              <text x="272" y="80" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">GET /oauth/authorize?client_id=…&amp;scope=read:profile&amp;state=abc&amp;redirect_uri=…</text>
+              <text x="272" y="80" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">POST /api/oauth/authorize  ·  scope=read:profile  ·  state=abc  ·  PKCE challenge</text>
 
               {/* ── Step 2: Consent Screen ── */}
               <text x="272" y="95" fill="#7c3aed" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">② Consent Screen Displayed</text>
@@ -182,7 +204,7 @@ export default function OAuth() {
               {/* ── Step 4: Auth Code Issued ── */}
               <text x="272" y="162" fill="#7c3aed" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">④ Auth Code Issued via Redirect</text>
               <line x1="430" y1="169" x2="120" y2="169" stroke="#8b5cf6" strokeWidth="1.5" strokeDasharray="5,3" markerEnd="url(#oa-p)" />
-              <text x="272" y="181" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">302  ·  Location: /callback?code=xK9pQm&amp;state=abc  (short-lived, 60 s)</text>
+              <text x="272" y="181" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">200 JSON  ·  {"{ code:'xK9pQm', state:'abc' }"}  (short-lived, 2 min)</text>
 
               {/* Phase divider */}
               <line x1="14" y1="193" x2="846" y2="193" stroke="#ddd6fe" strokeWidth="1" strokeDasharray="6,4" />
@@ -190,12 +212,12 @@ export default function OAuth() {
               {/* ── Step 5: Token Exchange ── */}
               <text x="272" y="202" fill="#4338ca" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">⑤ Server-Side Token Exchange</text>
               <line x1="115" y1="209" x2="425" y2="209" stroke="#4f46e5" strokeWidth="1.5" markerEnd="url(#oa-i)" />
-              <text x="272" y="221" fill="#3730a3" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">POST /oauth/token  ·  code=xK9pQm  ·  redirect_uri=…  (public client demo)</text>
+              <text x="272" y="221" fill="#3730a3" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">POST /api/oauth/token  ·  code=xK9pQm  ·  code_verifier=…</text>
 
               {/* ── Step 6: Access Token Issued ── */}
               <text x="272" y="236" fill="#4338ca" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">⑥ Access Token Issued</text>
               <line x1="430" y1="243" x2="120" y2="243" stroke="#4f46e5" strokeWidth="1.5" strokeDasharray="5,3" markerEnd="url(#oa-i)" />
-              <text x="272" y="255" fill="#3730a3" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">{"{ access_token:'eyJhbG…', expires_in:3600, refresh_token:'rT9xK…' }"}</text>
+              <text x="272" y="255" fill="#3730a3" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">{"{ access_token:'8f3a…', token_type:'Bearer', expires_in:3600 }"}</text>
 
               {/* Phase divider */}
               <line x1="14" y1="267" x2="846" y2="267" stroke="#bae6fd" strokeWidth="1" strokeDasharray="6,4" />
@@ -203,7 +225,7 @@ export default function OAuth() {
               {/* ── Step 7: API Call ── */}
               <text x="430" y="276" fill="#0369a1" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">⑦ Call Protected API</text>
               <line x1="115" y1="283" x2="740" y2="283" stroke="#0ea5e9" strokeWidth="1.5" markerEnd="url(#oa-b)" />
-              <text x="430" y="295" fill="#0c4a6e" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">GET /api/userinfo  ·  Authorization: Bearer eyJhbG…</text>
+              <text x="430" y="295" fill="#0c4a6e" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">GET /api/oauth/userinfo  ·  Authorization: Bearer 8f3a…</text>
 
               {/* ── Step 8: Resource Data ── */}
               <line x1="745" y1="308" x2="120" y2="308" stroke="#0ea5e9" strokeWidth="1.5" strokeDasharray="5,3" markerEnd="url(#oa-b)" />
@@ -221,7 +243,7 @@ export default function OAuth() {
 
           <h3>Why Authorization Code Flow?</h3>
           <ul>
-            <li>The access token is never exposed to the browser — it's exchanged server-side.</li>
+            <li>PKCE binds the token exchange to the browser that started the flow.</li>
             <li>The <code>state</code> parameter prevents CSRF attacks.</li>
             <li>Short-lived auth codes limit the blast radius of interception.</li>
           </ul>
@@ -271,7 +293,7 @@ export default function OAuth() {
               </h4>
               <div style={{ background: "var(--bg-secondary)", borderRadius: "8px", padding: "0.75rem", fontSize: "0.85rem", marginBottom: "0.75rem" }}>
                 <div style={{ marginBottom: "4px" }}><span style={{ color: "var(--text-muted)" }}>Client ID:</span>  <code>{CLIENT_ID}</code></div>
-                <div style={{ marginBottom: "4px" }}><span style={{ color: "var(--text-muted)" }}>Redirect URI:</span> <code>http://localhost:5173/oauth</code></div>
+                <div style={{ marginBottom: "4px" }}><span style={{ color: "var(--text-muted)" }}>Redirect URI:</span> <code>{`${publicAppOrigin()}/oauth`}</code></div>
                 <div>
                   <label style={{ color: "var(--text-muted)", display: "block", marginBottom: "4px" }}>Scope:</label>
                   <input className="form-control" value={scope} onChange={e => setScope(e.target.value)} disabled={step !== "idle"} style={{ fontSize: "0.85rem" }} />

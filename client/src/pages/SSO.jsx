@@ -85,7 +85,8 @@ export default function SSO() {
           <p>
             SSO lets users authenticate once with a central <strong>Identity Provider (IdP)</strong> and gain
             access to multiple <strong>Service Providers (SPs)</strong> without logging in again. It relies on a
-            trusted <em>assertion</em> — a cryptographically verifiable claim about who the user is.
+            trusted <em>assertion</em>. This overview demo uses an opaque, short-lived assertion token stored by the
+            simulated IdP so the SP can validate identity without seeing the user's password.
           </p>
 
           <DiagramWrap
@@ -94,7 +95,7 @@ export default function SSO() {
             legend={[
               { color: "#8b5cf6", label: "User ↔ IdP (authentication)", type: "line" },
               { color: "#3b82f6", label: "User ↔ Service Provider", type: "line" },
-              { color: "#4f46e5", label: "SP ↔ IdP back-channel verify", type: "dashed" },
+              { color: "#4f46e5", label: "SP validation against IdP session store", type: "dashed" },
             ]}
           >
             <svg viewBox="0 0 860 294" xmlns="http://www.w3.org/2000/svg" style={{ width: "100%", height: "auto", display: "block" }}>
@@ -131,20 +132,20 @@ export default function SSO() {
               <line x1="97" y1="68" x2="302" y2="68" stroke="#8b5cf6" strokeWidth="1.5" markerEnd="url(#ss-p)" />
               <text x="202" y="80" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">POST /sso/idp/login  ·  email: alice@corp.com  ·  password: demo123</text>
 
-              {/* ── Step 2: IdP issues signed assertion token ── */}
-              <text x="202" y="96" fill="#7c3aed" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">② IdP Issues Signed Assertion Token</text>
+              {/* ── Step 2: IdP issues opaque assertion token ── */}
+              <text x="202" y="96" fill="#7c3aed" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">② IdP Issues Opaque Assertion Token</text>
               <line x1="307" y1="103" x2="102" y2="103" stroke="#8b5cf6" strokeWidth="1.5" strokeDasharray="5,3" markerEnd="url(#ss-p)" />
-              <text x="202" y="115" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">JWT: {"{ sub:'user_42', email:'alice@corp.com', groups:['admins'], iss:'idp.corp.com', exp:+3600 }"}</text>
+              <text x="202" y="115" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">token: 7f9c...  ·  server stores user claims + expiry</text>
 
               {/* ── Step 3: User presents assertion to SP A ── */}
               <text x="333" y="131" fill="#1d4ed8" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">③ User Presents Assertion to SP A</text>
               <line x1="97" y1="138" x2="565" y2="138" stroke="#3b82f6" strokeWidth="1.5" markerEnd="url(#ss-b)" />
               <text x="333" y="150" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">POST /sso/sp/verify  ·  assertionToken: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyXzQyIn0…</text>
 
-              {/* ── Step 4: SP A back-channel verifies with IdP ── */}
-              <text x="438" y="167" fill="#4338ca" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">④ SP A Back-Channel Verifies Token with IdP</text>
+              {/* ── Step 4: SP A validates token ── */}
+              <text x="438" y="167" fill="#4338ca" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">④ SP A Validates Token Against IdP Session Store</text>
               <line x1="565" y1="174" x2="312" y2="174" stroke="#4f46e5" strokeWidth="1.5" strokeDasharray="4,3" markerEnd="url(#ss-i)" />
-              <text x="438" y="186" fill="#3730a3" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">POST /sso/idp/verify-token  ·  check: signature, expiry, issuer</text>
+              <text x="438" y="186" fill="#3730a3" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">POST /api/sso/sp/verify  ·  lookup token  ·  check expiry</text>
 
               {/* ── Step 5: IdP confirms validity ── */}
               <text x="438" y="201" fill="#4338ca" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">⑤ IdP Confirms — Returns User Claims</text>
@@ -168,9 +169,9 @@ export default function SSO() {
           <h3>How It Works</h3>
           <ol>
             <li><strong>User authenticates</strong> once at the IdP (e.g., corporate login page).</li>
-            <li><strong>IdP issues a signed assertion token</strong> — a short-lived, cryptographically bound statement of identity.</li>
+            <li><strong>IdP issues an opaque assertion token</strong> — a short-lived handle to server-side identity claims.</li>
             <li><strong>User presents the token</strong> to any registered Service Provider.</li>
-            <li><strong>SP verifies the token</strong> with the IdP before granting access.</li>
+            <li><strong>SP verifies the token</strong> against the simulated IdP session store before granting access.</li>
           </ol>
 
           <h3>Common Protocols</h3>

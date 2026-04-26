@@ -9,7 +9,9 @@
   "scripts": {
     "dev": "concurrently \"npm run dev -w server\" \"npm run dev -w client\"",
     "build": "npm run build -w client",
-    "start": "npm run start -w server"
+    "start": "npm run start -w server",
+    "start:prod": "NODE_ENV=production node server/index.js",
+    "pm2:start": "npm run build && pm2 start ecosystem.config.cjs"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"

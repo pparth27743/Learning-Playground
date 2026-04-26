@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { apiPost } from "../api";
+import { apiPost, publicAppOrigin } from "../api";
 import { FileKey, CheckCircle, XCircle, RefreshCw, LogIn, ShieldCheck, ShieldAlert, FileText } from "lucide-react";
 import DiagramWrap from "../components/DiagramWrap";
 
@@ -31,7 +31,7 @@ export default function SAML() {
     try {
       const res = await apiPost("/api/saml/sp/authn-request", {
         spEntityId: SP_ENTITY_ID,
-        acsUrl: "http://localhost:5173/saml",
+        acsUrl: `${publicAppOrigin()}/saml`,
         idpSsoUrl: IDP_SSO_URL,
       });
       if (!res.ok) {
@@ -57,7 +57,7 @@ export default function SAML() {
         email,
         password,
         requestId,
-        acsUrl: "http://localhost:5173/saml",
+        acsUrl: `${publicAppOrigin()}/saml`,
         spEntityId: SP_ENTITY_ID,
       });
       if (!res.ok) {
@@ -116,7 +116,8 @@ export default function SAML() {
             Security Assertion Markup Language (SAML) 2.0 is the dominant <strong>enterprise SSO standard</strong>.
             It enables a <strong>Service Provider (SP)</strong> — your app — to delegate authentication to a central{" "}
             <strong>Identity Provider (IdP)</strong> like Okta, Azure AD, or ADFS via digitally-signed XML assertions.
-            No passwords are transmitted to the SP; only the assertion crosses the boundary.
+            No passwords are transmitted to the SP; only the assertion crosses the boundary. This lab uses a local
+            HMAC-backed XML signature and server-side assertion lookup to keep the flow inspectable.
           </p>
 
           <DiagramWrap
@@ -125,7 +126,7 @@ export default function SAML() {
             legend={[
               { color: "#8b5cf6", label: "SP → User → IdP (AuthnRequest)", type: "line" },
               { color: "#10b981", label: "IdP → User → SP (SAMLResponse)", type: "line" },
-              { color: "#4f46e5", label: "SP validates assertion (back-channel)", type: "dashed" },
+              { color: "#4f46e5", label: "SP validates assertion locally", type: "dashed" },
             ]}
           >
             <svg viewBox="0 0 860 330" xmlns="http://www.w3.org/2000/svg" style={{ width: "100%", height: "auto", display: "block" }}>
@@ -167,7 +168,7 @@ export default function SAML() {
               {/* ── Step 2: SP generates AuthnRequest ── */}
               <text x="426" y="97" fill="#7c3aed" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">② SP Generates AuthnRequest — Redirects User to IdP</text>
               <line x1="755" y1="104" x2="102" y2="104" stroke="#8b5cf6" strokeWidth="1.5" strokeDasharray="5,3" markerEnd="url(#sm-p)" />
-              <text x="426" y="116" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">302  ·  Location: idp.corp.com/saml2/sso?SAMLRequest=&lt;base64-deflated-xml&gt;</text>
+              <text x="426" y="116" fill="#6d28d9" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">302  ·  Location: idp.corp.com/saml2/sso?SAMLRequest=&lt;base64-xml&gt;</text>
 
               {/* ── Step 3: Browser sends AuthnRequest to IdP ── */}
               <text x="263" y="131" fill="#7c3aed" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">③ Browser Sends AuthnRequest to IdP</text>
@@ -182,7 +183,7 @@ export default function SAML() {
               <line x1="14" y1="185" x2="846" y2="185" stroke="#ddd6fe" strokeWidth="1" strokeDasharray="6,4" />
 
               {/* ── Step 5: IdP issues SAML Response ── */}
-              <text x="263" y="195" fill="#065f46" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">⑤ IdP Issues Signed SAMLResponse (Base64 XML)</text>
+              <text x="263" y="195" fill="#065f46" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">⑤ IdP Issues Demo-Signed SAMLResponse (Base64 XML)</text>
               <line x1="430" y1="202" x2="102" y2="202" stroke="#10b981" strokeWidth="1.5" strokeDasharray="5,3" markerEnd="url(#sm-g)" />
               <text x="263" y="213" fill="#065f46" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">auto-submit form  ·  SAMLResponse=&lt;base64-signed-xml-assertion&gt;</text>
 
@@ -192,9 +193,9 @@ export default function SAML() {
               <text x="426" y="247" fill="#064e3b" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">POST /saml/acs  ·  SAMLResponse=…  ·  RelayState=…</text>
 
               {/* ── Step 7: SP validates assertion ── */}
-              <text x="426" y="262" fill="#4338ca" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">⑦ SP Validates Assertion: signature, issuer, audience, expiry, InResponseTo</text>
+              <text x="426" y="262" fill="#4338ca" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">⑦ SP Validates: HMAC demo signature, issuer, audience, expiry, InResponseTo</text>
               <line x1="755" y1="269" x2="102" y2="269" stroke="#10b981" strokeWidth="1.5" strokeDasharray="5,3" markerEnd="url(#sm-g)" />
-              <text x="426" y="281" fill="#064e3b" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">decode XML → verify signature → check conditions → extract NameID + attributes</text>
+              <text x="426" y="281" fill="#064e3b" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">decode XML → regex extract fields → verify demo signature → consume assertion</text>
 
               {/* divider */}
               <line x1="14" y1="291" x2="846" y2="291" stroke="#d1fae5" strokeWidth="1" strokeDasharray="6,4" />
@@ -208,15 +209,16 @@ export default function SAML() {
 
           <h3>Key Actors</h3>
           <ul>
-            <li><strong>Identity Provider (IdP):</strong> Owns user credentials and authentication. Issues signed XML assertions. Examples: Okta, Azure AD, ADFS, Keycloak.</li>
+            <li><strong>Identity Provider (IdP):</strong> Owns user credentials and authentication. Issues signed XML assertions; this demo uses an HMAC signature instead of production XML-DSig. Examples: Okta, Azure AD, ADFS, Keycloak.</li>
             <li><strong>Service Provider (SP):</strong> Your application. Trusts the IdP. Never sees the user's password — only the assertion.</li>
             <li><strong>User Agent (Browser):</strong> Acts as the carrier between SP and IdP via redirects and auto-submit HTML forms.</li>
           </ul>
 
           <h3>The SAMLResponse Assertion</h3>
           <p>
-            The SAMLResponse is a Base64-encoded XML document signed with the IdP's private key. The SP validates
-            it using the IdP's public certificate. Key elements:
+            In production, the SAMLResponse is a Base64-encoded XML document signed with the IdP's private key and
+            validated by the SP using the IdP's public certificate. This lab keeps the XML visible and verifies a
+            deterministic HMAC signature plus a server-side assertion record. Key elements:
           </p>
           <ul>
             <li><strong>Issuer:</strong> The IdP's entity ID — must match the trusted IdP in the SP's config.</li>
@@ -224,12 +226,12 @@ export default function SAML() {
             <li><strong>Attributes:</strong> Arbitrary claims — roles, department, groups — passed in <code>AttributeStatement</code>.</li>
             <li><strong>Conditions:</strong> <code>NotBefore</code> / <code>NotOnOrAfter</code> timestamps — the SP must enforce these.</li>
             <li><strong>InResponseTo:</strong> The ID of the original AuthnRequest — prevents unsolicited assertions.</li>
-            <li><strong>Signature:</strong> XML-DSig over the assertion — the SP verifies this before trusting any claim.</li>
+            <li><strong>Signature:</strong> Production uses XML-DSig over the assertion; this lab verifies a demo HMAC signature before trusting any claim.</li>
           </ul>
 
           <h3>Bindings</h3>
           <ul>
-            <li><strong>HTTP Redirect Binding:</strong> The AuthnRequest is DEFLATE-compressed, Base64-encoded, and sent as a URL query parameter. Used for SP → IdP.</li>
+            <li><strong>HTTP Redirect Binding:</strong> Production AuthnRequests are commonly DEFLATE-compressed, Base64-encoded, and sent as a URL query parameter. This lab uses Base64 XML without DEFLATE for readability.</li>
             <li><strong>HTTP POST Binding:</strong> The SAMLResponse is Base64-encoded and delivered via a browser auto-submitting an HTML form. Used for IdP → SP.</li>
           </ul>
 

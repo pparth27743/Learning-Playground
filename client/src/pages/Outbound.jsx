@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { apiGet, apiPost, formatJson } from "../api";
+import { apiGet, apiPost, formatJson, apiBaseOrigin } from "../api";
 import { Send, RefreshCw, CheckCircle, XCircle, AlertTriangle } from "lucide-react";
 import DiagramWrap from "../components/DiagramWrap";
 
@@ -16,14 +16,14 @@ export default function Outbound() {
   const [sendStatus, setSendStatus] = useState("idle");
   const [error, setError] = useState("");
 
-  const [sendForm, setSendForm] = useState({
+  const [sendForm, setSendForm] = useState(() => ({
     eventType: "order.created",
     payload: formatJson(DEFAULT_PAYLOAD),
-    targetUrl: "http://localhost:3000/api/webhooks/receive",
+    targetUrl: `${apiBaseOrigin()}/api/webhooks/receive`,
     secret: "supersecret",
     maxRetries: 2,
     timeoutMs: 3000
-  });
+  }));
 
   async function fetchData() {
     const [delRes, dlqRes] = await Promise.all([
@@ -122,14 +122,14 @@ export default function Outbound() {
               <text x="434" y="105" fill="#1e40af" fontFamily="Inter,sans-serif" fontSize="12" fontWeight="700" textAnchor="middle">Webhook Dispatcher — Build &amp; Sign</text>
               <line x1="284" y1="113" x2="585" y2="113" stroke="#bfdbfe" strokeWidth="1" />
               <text x="288" y="127" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="9.5" dominantBaseline="middle">POST http://target-url/endpoint</text>
-              <text x="288" y="142" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="9.5" dominantBaseline="middle">X-Event-Type:   order.created</text>
-              <text x="288" y="157" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="9.5" dominantBaseline="middle">X-Event-ID:     evt_0EfG8kL9Z3...</text>
-              <text x="288" y="172" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="9.5" dominantBaseline="middle">X-Timestamp:    1710000000</text>
-              <text x="288" y="187" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="9.5" dominantBaseline="middle">X-Signature:    sha256=a4b29f8c...</text>
+              <text x="288" y="142" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="9.5" dominantBaseline="middle">x-event-type:          order.created</text>
+              <text x="288" y="157" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="9.5" dominantBaseline="middle">x-event-id:            evt_0EfG8kL9Z3...</text>
+              <text x="288" y="172" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="9.5" dominantBaseline="middle">x-webhook-timestamp:   1710000000000</text>
+              <text x="288" y="187" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="9.5" dominantBaseline="middle">x-webhook-signature:   sha256=a4b29f8c...</text>
               {/* HMAC note */}
               <rect x="610" y="107" width="126" height="42" rx="7" fill="#dbeafe" stroke="#93c5fd" strokeWidth="1" />
               <text x="673" y="122" fill="#1d4ed8" fontFamily="Inter,sans-serif" fontSize="9.5" fontWeight="700" textAnchor="middle">HMAC-SHA256</text>
-              <text x="673" y="137" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">HMAC(body + secret)</text>
+              <text x="673" y="137" fill="#1d4ed8" fontFamily="'JetBrains Mono',monospace" fontSize="8.5" textAnchor="middle">HMAC(ts + "." + body)</text>
               <line x1="597" y1="128" x2="610" y2="128" stroke="#93c5fd" strokeWidth="1.5" strokeDasharray="3,2" />
 
               {/* ── Arrow 2→3 ── */}
